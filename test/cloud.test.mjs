@@ -130,7 +130,7 @@ test("catalogFromCloud builds runtime models with the turn key, rate and built-i
   const known = live["deepseek-v4.1-flash"]
   expect(known.api.id).toBe("lg:production/work_manage/fast/default/lg_harness_turn")
   expect(known.name).toBe("DeepSeek V4.1 Flash")
-  expect(known.limit.context).toBe(200000)
+  expect(known.limit.context).toBe(1000000)
   expect(known.limit.output).toBe(384000)
   expect(known.rate).toBe(0.3)
   expect(known.variants.low).toEqual({ reasoningEffort: "low" })

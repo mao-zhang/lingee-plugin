@@ -34,19 +34,24 @@ const PROVIDER_NAME = "金蝶灵基 Lingee"
 // The models Lingee's own client lists for a typical tenant, with the fields
 // its client reports. Used before the first live catalog read and as metadata
 // for models the tenant catalog does not describe.
+// Lingee's client reports 200k context for every kingdee-maas model, but that
+// is a conservative client-side value. DeepSeek V4.1 Flash / V4 Pro accept
+// 1,000,000 input tokens upstream (verified: ~971k accepted; >1M rejected
+// with "Range of input length should be [1, 1000000]"). The other models are
+// marked 1M from their native metadata (~1M each), without individual probes.
 const FALLBACK = [
-  { id: "deepseek-v4.1-flash-prd", name: "DeepSeek V4.1 Flash", ctx: 200000, out: 384000, image: true, cost: [0.29754, 1.19015, 0.01488] },
-  { id: "deepseek-v4-pro-prd", name: "DeepSeek V4 Pro", ctx: 200000, out: 384000, image: false, cost: [0.435, 0.87, 0.003625] },
-  { id: "glm-5.2-high-prd", name: "GLM-5.2 High", ctx: 200000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
-  { id: "glm-5.2-max-prd", name: "GLM-5.2 Max", ctx: 200000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
-  { id: "glm-5.3-high-prd", name: "GLM-5.3 High", ctx: 200000, out: 131072, image: false, cost: [1.4, 4.4, 0.26] },
-  { id: "kimi-k3-prd", name: "Kimi K3", ctx: 200000, out: 131072, image: true, cost: [3, 15, 0.3] },
-  { id: "kimi-k3.1-pro-prd", name: "Kimi K3.1 Pro", ctx: 200000, out: 131072, image: true, cost: [3, 15, 0.3] },
-  { id: "qwen3.6-plus-prd", name: "Qwen3.6 Plus", ctx: 200000, out: 65536, image: true, cost: [0.5, 3, 0.05] },
-  { id: "qwen3.8-flash-prd", name: "Qwen3.8 Flash", ctx: 200000, out: 131072, image: true, cost: [0.11875, 0.40073, 0.01187] },
-  { id: "qwen3.8-max-prd", name: "Qwen3.8 Max", ctx: 200000, out: 131072, image: true, cost: [1.77744, 5.33231, 0.22218] },
-  { id: "step-5-preview-prd", name: "Step-5 Preview", ctx: 200000, out: 65536, in: 1000000, image: true, cost: [0.959, 2.741, 0.048] },
-  { id: "tencent-hy4-prd", name: "Tencent Hunyuan 4", ctx: 200000, out: 64000, image: true, cost: [0.834, 2.501, 0.042] },
+  { id: "deepseek-v4.1-flash-prd", name: "DeepSeek V4.1 Flash", ctx: 1000000, out: 384000, image: true, cost: [0.29754, 1.19015, 0.01488] },
+  { id: "deepseek-v4-pro-prd", name: "DeepSeek V4 Pro", ctx: 1000000, out: 384000, image: false, cost: [0.435, 0.87, 0.003625] },
+  { id: "glm-5.2-high-prd", name: "GLM-5.2 High", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
+  { id: "glm-5.2-max-prd", name: "GLM-5.2 Max", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
+  { id: "glm-5.3-high-prd", name: "GLM-5.3 High", ctx: 1000000, out: 131072, image: false, cost: [1.4, 4.4, 0.26] },
+  { id: "kimi-k3-prd", name: "Kimi K3", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
+  { id: "kimi-k3.1-pro-prd", name: "Kimi K3.1 Pro", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
+  { id: "qwen3.6-plus-prd", name: "Qwen3.6 Plus", ctx: 1000000, out: 65536, image: true, cost: [0.5, 3, 0.05] },
+  { id: "qwen3.8-flash-prd", name: "Qwen3.8 Flash", ctx: 1000000, out: 131072, image: true, cost: [0.11875, 0.40073, 0.01187] },
+  { id: "qwen3.8-max-prd", name: "Qwen3.8 Max", ctx: 1000000, out: 131072, image: true, cost: [1.77744, 5.33231, 0.22218] },
+  { id: "step-5-preview-prd", name: "Step-5 Preview", ctx: 1000000, out: 65536, in: 1000000, image: true, cost: [0.959, 2.741, 0.048] },
+  { id: "tencent-hy4-prd", name: "Tencent Hunyuan 4", ctx: 1000000, out: 64000, image: true, cost: [0.834, 2.501, 0.042] },
 ]
 
 function keyOf(apiId) {

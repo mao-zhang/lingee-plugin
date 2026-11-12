@@ -23,6 +23,6 @@ test("fallbackModels matches the config-hook shape and covers every built-in mod
     expect(m.id.endsWith("-prd")).toBe(true)
     expect(m.tool_call).toBe(true)
     expect(m.modalities.input[0]).toBe("text")
-    expect(m.limit.context).toBe(200000)
+    expect(m.limit.context).toBe(1000000)
   }
 })

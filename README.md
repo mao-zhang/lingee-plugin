@@ -67,19 +67,20 @@ magpie codex lingee/kimi-k3
 
 | 模型 | 请求模型（上游能力键） | 上下文 | 输出 |
 | --- | --- | --- | --- |
-| DeepSeek V4.1 Flash | `work_manage/fast/default/lg_harness_turn` | 200k | 384k |
-| DeepSeek V4 Pro | `work_manage/DeepSeek-V4-Pro/default/lg_harness_turn` | 200k | 384k |
-| GLM-5.2 High / Max | `build/deep/default/default` / `work_manage/GLM-5.2/...` | 200k | 128k |
-| GLM-5.3 High | `work_manage/expert/default/lg_harness_turn` | 200k | 131k |
-| Kimi K3 | `work_manage/Kimi-K3/default/lg_harness_turn` | 200k | 131k |
-| Kimi K3.1 Pro | `build/Kimi-K3.1-Pro/default/default` | 200k | 131k |
-| Qwen3.6 Plus | `qwen3.6-plus-prd` | 200k | 65k |
-| Qwen3.8 Flash | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 200k | 131k |
-| Qwen3.8 Max | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 200k | 131k |
-| Step-5 Preview | `build/Step-5-Preview/default/default` | 200k | 65k |
-| Tencent Hunyuan 4 | `build/Hy4/default/default` | 200k | 64k |
+| DeepSeek V4.1 Flash | `work_manage/fast/default/lg_harness_turn` | 1M | 384k |
+| DeepSeek V4 Pro | `work_manage/DeepSeek-V4-Pro/default/lg_harness_turn` | 1M | 384k |
+| GLM-5.2 High / Max | `build/deep/default/default` / `work_manage/GLM-5.2/...` | 1M | 128k |
+| GLM-5.3 High | `work_manage/expert/default/lg_harness_turn` | 1M | 131k |
+| Kimi K3 | `work_manage/Kimi-K3/default/lg_harness_turn` | 1M | 131k |
+| Kimi K3.1 Pro | `build/Kimi-K3.1-Pro/default/default` | 1M | 131k |
+| Qwen3.6 Plus | `qwen3.6-plus-prd` | 1M | 65k |
+| Qwen3.8 Flash | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 1M | 131k |
+| Qwen3.8 Max | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1M | 131k |
+| Step-5 Preview | `build/Step-5-Preview/default/default` | 1M | 65k |
+| Tencent Hunyuan 4 | `build/Hy4/default/default` | 1M | 64k |
 
 - 实际请求模型由租户目录（`/maas/proxy/v1/lingee/model-config`）动态决定；上表是当前租户的结果。
+- 上下文不是租户目录返回的：`model-config` 只有模型键、类型、积分倍率等字段，没有上下文长度；灵基客户端对 `kingdee-maas` 的所有模型都上报 200k，这是客户端的保守值。插件现在统一按 1M 标记：DeepSeek V4.1 Flash / V4 Pro 已实测确认 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）；其余模型按各自的原生元数据（大多也在 1M 左右）标记，未逐个实测。输出上限也来自客户端元数据，未逐个实测。
 - magpie 默认只显示你勾选的模型；其余模型在 `magpie models` 里会列在 “not exposed (not picked)” 下，用 `magpie provider models lingee +<model>` 加上，或在 magpie 应用里勾选。
 - 推理档位（low / high / max 等）是从灵基模型元数据来的真实 `reasoning_effort` 档位，会原样发到上游。实测同一道中等难度题（12 个约数的最小整数），low → max 的 reasoning tokens：
   - DeepSeek V4.1 Flash：318 → 900（max 用满输出预算）
@@ -159,6 +160,7 @@ bun test                      # 单元测试（不需要账号）
 当前验证记录：
 
 - 云端账号（真实账号）：账号密码登录、租户令牌交换、`provider test`（约 0.5–0.7 s）、`magpie quota`（订阅积分 / 共享积分 / 有效期）、云端直连对话和经 magpie 网关的对话（含 `reasoning_effort`）全部通过；带 `Authorization: Bearer magpie` 和 Claude Code 头的网关请求返回 200，上游只收到灵基租户令牌和灵基 UA。
+- 长上下文实测：DeepSeek V4.1 Flash 在 212,864 / 508,952 / 970,963 输入 token 时均返回 200，超过 100 万 token 返回 `Range of input length should be [1, 1000000]`；DeepSeek V4 Pro 在 508,670 token 时返回 200。结论是这两个模型的真实输入上限为 1M，客户端统一上报的 200k 只是保守值。
 - 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、令牌刷新和账户构建的端到端测试，22 个测试全部通过。
 - 测试和仓库里不使用真实密码；SMS/MFA 的完整分支依赖服务端实际触发，遇到时按终端提示输入验证码即可。
 
