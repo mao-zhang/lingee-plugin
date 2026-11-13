@@ -28,6 +28,8 @@ export const LINGEE_UA =
   process.env.LINGEE_USER_AGENT ||
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) app/lingee/1.10.1 Chrome/128.0.0.0 Safari/537.36"
 
+export const LINGEE_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9,en;q=0.8"
+
 const CLIENT_HEADERS = {
   "X-Lingee-Client-Type": "desktop",
   Accept: "application/json",
@@ -422,6 +424,57 @@ export function pointsUsage(points, auth = {}) {
   }
   if (windows.length === 0) out.error = "灵基没有返回可用的积分额度"
   return out
+}
+
+// ---- Growth Program: daily check-in ------------------------------------
+// The dashboard's own calls (dist/renderer/windows/dashboard.js):
+// GET /api/discovery/growth/user/overview says whether today is signed in;
+// POST /api/discovery/growth/user/sign-in claims the day's points. Both take
+// the kwork token as a bearer, exactly like /work/user/points.
+function growthUrl(path) {
+  return `${cloudBase()}/api/discovery/growth/user${path}`
+}
+
+async function growthJson(auth, path, { method = "GET", timeoutMs = 12000 } = {}) {
+  if (!auth?.token) throw new CloudError("这个账号没有云端令牌，无法读取成长计划", 401, "NO_TOKEN")
+  let res
+  try {
+    res = await fetch(growthUrl(path), {
+      method,
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        Accept: "application/json",
+        "Accept-Language": LINGEE_ACCEPT_LANGUAGE,
+        "User-Agent": LINGEE_UA,
+        Cookie: `kwork_token=${auth.token}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (e) {
+    throw new CloudError(`无法连接灵基成长计划：${e?.message ?? e}`)
+  }
+  const text = await res.text()
+  let data = {}
+  try {
+    data = text ? JSON.parse(text) : {}
+  } catch {
+    throw new CloudError(`成长计划返回了非 JSON 响应（HTTP ${res.status}）`, res.status)
+  }
+  const code = data.error_code ?? data.code
+  if (!res.ok || (code != null && String(code) !== "0")) {
+    const message =
+      data.message || data.error_message || (res.status === 401 ? "灵基登录已过期" : `签到请求失败（HTTP ${res.status}）`)
+    throw new CloudError(message, res.status, code != null ? String(code) : "")
+  }
+  return data.data ?? data
+}
+
+export async function fetchGrowthOverview(auth) {
+  return growthJson(auth, "/overview")
+}
+
+export async function claimDailySignIn(auth) {
+  return growthJson(auth, "/sign-in", { method: "POST" })
 }
 
 export async function fetchTenantCatalog(auth, env = process.env.LINGEE_ENV || "production") {

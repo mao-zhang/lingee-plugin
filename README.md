@@ -52,6 +52,16 @@ magpie models | grep lingee
 
 额度在 magpie 的供应商账号卡片、`magpie quota` 和网关 `GET /v1/magpie/quotas` 中都能看到。
 
+## 每日签到（成长计划）
+
+灵基客户端的 Growth Program 每天可签到一次领积分（连续签到还有额外点数）。插件实现了 magpie 的 `auth.checkin` 钩子：
+
+- 在 magpie 里打开 lingee 账号的「每日签到」开关后，magpie 每天按设置的时间（`checkinAt`，默认 10:03）自动签一次；只有 magpie 在运行的那天才执行，漏掉的一天不能补。
+- 也可以随时手动签：应用账号卡片上的签到按钮，或 `magpie accounts checkin`。
+- 已经签过的账号返回 `done`，不会重复领；领取结果（积分、连续天数）由 magpie 记录并显示在账号卡片上。
+
+实现上先读 `GET /api/discovery/growth/user/overview` 判断 `signIn.signedInToday`，未签才 `POST /api/discovery/growth/user/sign-in`；两个接口都带登录得到的 kwork token（与 `/work/user/points` 相同），签到的 `grantedPoints` 就是本次领取的积分。
+
 ## 使用
 
 ```bash
@@ -108,6 +118,12 @@ magpie codex lingee/kimi-k3
   `enable_thinking` / `reasoning_effort` / `tool_stream`；
 - 租户令牌快到期时用 `auth.refresh` 重新换；kwork token 失效则标记账号需要重新登录。
 
+### 每日签到
+
+- `GET /api/discovery/growth/user/overview` 读 `signIn.signedInToday` / `todayRewardPoints`；
+- 未签时 `POST /api/discovery/growth/user/sign-in`，返回的 `grantedPoints` 是本次领取的积分；
+- 两个请求都带 `Authorization: Bearer <kwork token>` 和 `Cookie: kwork_token=…`，与客户端的成长计划页一致。
+
 ### 请求特征
 
 - 请求头是白名单：只发灵基自己的头，外加 `Content-Type`、`Accept`、`Accept-Language` 和
@@ -143,6 +159,7 @@ magpie codex lingee/kimi-k3
 | `该账号属于多个租户` | 重新登录，在“租户代码”里填登录页显示的企业/租户 |
 | 用一段时间后 401 | kwork token 过期；重新 `magpie plugin login lingee` |
 | 云端模型列表为空 | 检查 `LINGEE_ENV` 和网络/代理；或 `magpie provider test lingee` 看具体错误 |
+| 签到显示 inactive | 这个账号没有参与灵基成长计划，或签到未开启；在灵基客户端里确认 Growth Program |
 | 改了插件代码 | 终端里每条 magpie 命令都会按文件夹当前内容加载；应用里把插件关掉再打开 |
 
 环境变量：
@@ -161,7 +178,8 @@ bun test                      # 单元测试（不需要账号）
 
 - 云端账号（真实账号）：账号密码登录、租户令牌交换、`provider test`（约 0.5–0.7 s）、`magpie quota`（订阅积分 / 共享积分 / 有效期）、云端直连对话和经 magpie 网关的对话（含 `reasoning_effort`）全部通过；带 `Authorization: Bearer magpie` 和 Claude Code 头的网关请求返回 200，上游只收到灵基租户令牌和灵基 UA。
 - 长上下文实测：DeepSeek V4.1 Flash 在 212,864 / 508,952 / 970,963 输入 token 时均返回 200，超过 100 万 token 返回 `Range of input length should be [1, 1000000]`；DeepSeek V4 Pro 在 508,670 token 时返回 200。结论是这两个模型的真实输入上限为 1M，客户端统一上报的 200k 只是保守值。
-- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、令牌刷新和账户构建的端到端测试，22 个测试全部通过。
+- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、签到、令牌刷新和账户构建的端到端测试，27 个测试全部通过。
+- 签到接口用真实账号验证过：`overview` 的字段与客户端一致；首次 `magpie accounts checkin` 返回 `claimed +5`，再跑一次返回 `done`（already），不会重复领取。
 - 测试和仓库里不使用真实密码；SMS/MFA 的完整分支依赖服务端实际触发，遇到时按终端提示输入验证码即可。
 
 ## 许可

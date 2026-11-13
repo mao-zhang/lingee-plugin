@@ -10,6 +10,7 @@
 import {
   maasBase,
   LINGEE_UA,
+  LINGEE_ACCEPT_LANGUAGE,
   msOf,
   newJar,
   normalizeUsername,
@@ -26,6 +27,8 @@ import {
   fetchTenantCatalog,
   parseTenantCatalog,
   tuneChatBody,
+  fetchGrowthOverview,
+  claimDailySignIn,
 } from "./src/cloud.mjs"
 
 const PROVIDER = "lingee"
@@ -224,8 +227,6 @@ function errorResponse(status, message, type = "lingee_cloud") {
     headers: { "Content-Type": "application/json" },
   })
 }
-
-const LINGEE_ACCEPT_LANGUAGE = "zh-CN,zh;q=0.9,en;q=0.8"
 
 // The only request headers sent toward Lingee. Agent/magpie headers
 // (Authorization: Bearer magpie, x-api-key, x-stainless-*, anthropic-*,
@@ -449,6 +450,61 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
             throw Object.assign(new Error("灵基登录已过期，请重新登录 lingee"), { signIn: "expired" })
           }
           return { windows: [], error: `读取积分失败：${e?.message ?? e}` }
+        }
+      },
+
+      // 灵基成长计划（Growth Program）的每日签到。magpie 的 auth.checkin 钩子
+      // 让它在账号的签到开关打开时每天跑一次；手动可以用 magpie accounts checkin。
+      // 这里先读 overview 判断今天是否已签，避免重复领取。
+      async checkin(getAuth) {
+        const auth = await getAuth().catch(() => null)
+        if (auth?.source !== "cloud" || !auth?.token) {
+          return { outcome: "ineligible", message: "灵基未登录，或这个账号不是账号登录" }
+        }
+        const expired = (e) =>
+          e?.status === 401 || e?.status === 403
+            ? Object.assign(new Error("灵基登录已过期，请重新登录 lingee"), { signIn: "expired" })
+            : e
+        let overview
+        try {
+          overview = await fetchGrowthOverview(auth)
+        } catch (e) {
+          const x = expired(e)
+          if (x !== e) throw x
+          // no answer from the service: let magpie retry sooner
+          if (!e?.status) throw e
+          return { outcome: "failed", message: `读取签到状态失败：${e.message}` }
+        }
+        const signIn = overview?.signIn ?? {}
+        if (signIn.enabled !== true) {
+          return { outcome: "inactive", message: "灵基成长计划的每日签到没有开启" }
+        }
+        const today = Number(signIn.todayRewardPoints) || 0
+        if (signIn.signedInToday === true) {
+          return { outcome: "done", ...(today > 0 ? { credit: today } : {}) }
+        }
+        try {
+          const granted = await claimDailySignIn(auth)
+          const credit = Number(granted?.grantedPoints) || 0
+          const streak = Number(granted?.streakDays ?? granted?.streak) || 0
+          return {
+            outcome: "claimed",
+            ...(credit > 0 ? { credit } : {}),
+            ...(streak > 0 ? { streak } : {}),
+          }
+        } catch (e) {
+          const x = expired(e)
+          if (x !== e) throw x
+          if (!e?.status) throw e
+          // another client may have checked in between the two calls
+          try {
+            const again = await fetchGrowthOverview(auth)
+            if (again?.signIn?.signedInToday === true) {
+              const credit = Number(again.signIn.todayRewardPoints) || 0
+              return { outcome: "done", ...(credit > 0 ? { credit } : {}) }
+            }
+          } catch {}
+          return { outcome: "failed", message: e.message }
         }
       },
 
