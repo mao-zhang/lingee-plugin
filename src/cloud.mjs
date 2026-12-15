@@ -4,7 +4,9 @@
 // The endpoints and payloads are the ones the Lingee login window itself
 // uses (dist/renderer/windows/login.js in the app): password login RSA-
 // encrypts the password with the key from /work/auth/rsa/publicKey, then
-// /work/auth/login returns a kwork token; /work/auth/tenant-token turns that
+// /work/auth/login returns a kwork token; the "金蝶云授权登录" button opens
+// passport.kingdee.com and trades the code it sends back through
+// /work/auth/oauth2/login; /work/auth/tenant-token turns the kwork token
 // into the tenant user token the MaaS proxy spends. Nothing here is stored
 // except in the account magpie keeps.
 
@@ -314,6 +316,12 @@ export async function finishLogin(login, { username, tenant = "", jar } = {}) {
     if (switched?.userId) userId = switched.userId
   }
   const tt = await tenantToken(kworkToken, jar)
+  return cloudAccount({ login, tt, kworkToken, tenant: chosen, userId, username, jar })
+}
+
+// cloudAccount is the magpie account a finished sign-in keeps: the kwork
+// token, the tenant token it was traded for, and who the login named.
+function cloudAccount({ login, tt, kworkToken, tenant, userId = "", username = "", jar }) {
   const access = typeof tt.tenantUserToken === "string" ? tt.tenantUserToken : ""
   if (!access) throw new CloudError("灵基没有返回租户令牌，请稍后重试")
   jar?.set("kwork_token", kworkToken)
@@ -330,9 +338,9 @@ export async function finishLogin(login, { username, tenant = "", jar } = {}) {
     expires: expires > Date.now() ? expires : 0,
     token: kworkToken,
     tokenExpiresAt: tokenExpires > Date.now() ? tokenExpires : 0,
-    tenantId: String(chosen?.tenantId || login.tenantId || ""),
-    tenantCode: String(chosen?.tenantCode || ""),
-    tenantName: String(chosen?.tenantName || ""),
+    tenantId: String(tenant?.tenantId || login.tenantId || ""),
+    tenantCode: String(tenant?.tenantCode || ""),
+    tenantName: String(tenant?.tenantName || ""),
     tenantAccountId: String(login.tenantAccountId || ""),
     userId: String(userId || ""),
     displayName,
@@ -340,6 +348,112 @@ export async function finishLogin(login, { username, tenant = "", jar } = {}) {
     accountId: displayName || String(username || "") || String(userId || ""),
     uid: login.userId ? String(login.userId) : undefined,
   }
+}
+
+// ---- Kingdee Cloud (passport) web authorization --------------------------
+// What the login window's "金蝶云授权登录" does: the public config names the
+// client, the page to open, the page the browser comes back to and a state;
+// that page carries a code for the state, which is traded for the kwork
+// token (and then the tenant token) as a password login's is. The desktop
+// client gets the code through its kingdee-lingee:// protocol; here the
+// browser is sent to a port of this machine instead (src/loopback.mjs).
+
+export function publicAuthBase() {
+  return `${cloudBase()}/auth/api/public`
+}
+
+export async function oauth2Config(jar) {
+  const data = await requestJson(jar, `${publicAuthBase()}/oauth2/config`, { method: "GET" }, 8000)
+  const cfg = {
+    clientId: typeof data.clientId === "string" ? data.clientId : "",
+    authorizationUri: typeof data.authorizationUri === "string" ? data.authorizationUri : "",
+    redirectUri: typeof data.redirectUri === "string" ? data.redirectUri : "",
+    state: typeof data.state === "string" ? data.state : "",
+  }
+  if (!cfg.clientId || !cfg.authorizationUri || !cfg.redirectUri || !cfg.state) {
+    throw new CloudError("灵基登录服务没有返回完整的金蝶云授权配置")
+  }
+  return cfg
+}
+
+// The page to open. client_type rides on the callback address, as the
+// desktop client's kingdee-lingee does: the callback page opens
+// "<client_type>://oauth2/callback?code=…&state=…" with whatever it is given.
+export function authorizeUrl(cfg, clientType) {
+  const redirect = `${cfg.redirectUri}${cfg.redirectUri.includes("?") ? "&" : "?"}client_type=${clientType}`
+  const q = new URLSearchParams({
+    client_id: cfg.clientId,
+    response_type: "code",
+    redirect_uri: redirect,
+    state: cfg.state,
+  })
+  return `${cfg.authorizationUri}?${q}`
+}
+
+export async function oauthTenants({ code, state }, jar) {
+  const data = await requestJson(
+    jar,
+    `${authBase()}/user-tenants`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, state }),
+    },
+    15000,
+  )
+  return {
+    items: Array.isArray(data.items) ? data.items.filter((t) => t && (t.tenantId || t.tenantCode || t.tenantName)) : [],
+    defaultTenantCode: typeof data.defaultTenantCode === "string" ? data.defaultTenantCode.trim() : "",
+  }
+}
+
+// The login window's choice for a browser sign-in: the one tenant, else the
+// default, else it shows its tenant picker. A picker needs an answer in the
+// middle of the sign-in, which magpie's "auto" method has no place for, so
+// a sign-in that would need one is refused with the list instead.
+export function pickOAuthTenant({ items = [], defaultTenantCode = "" } = {}) {
+  if (items.length === 0) return { error: "登录成功，但灵基没有返回可用租户。请在灵基客户端里确认账号所属租户。" }
+  if (items.length === 1) return { tenant: items[0] }
+  const want = String(defaultTenantCode ?? "").trim()
+  const hit = want ? items.find((t) => [t.tenantCode, t.tenantId].some((v) => String(v ?? "").trim() === want)) : null
+  if (hit) return { tenant: hit }
+  return {
+    error:
+      `该账号属于多个租户（${tenantList(items)}），灵基也没有给出默认租户。` +
+      "请先在灵基客户端里登录一次并选好租户（那次选择会存成默认租户），再回来登录。",
+  }
+}
+
+export async function oauthLogin({ code, state, tenantId, setDefaultTenant = false }, jar) {
+  const body = { code, state }
+  if (tenantId) body.tenantId = tenantId
+  // the login window keeps a tenant picked on its picker as the default
+  if (setDefaultTenant) body.setDefaultTenant = true
+  return requestJson(
+    jar,
+    `${authBase()}/oauth2/login`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    20000,
+  )
+}
+
+// /oauth2/login response -> magpie account. The tenant was chosen before
+// the call (user-tenants), so there is nothing to switch here.
+export async function finishOAuthLogin(login, { tenant = null, jar } = {}) {
+  if (!login || typeof login !== "object") throw new CloudError("登录响应为空")
+  const kworkToken = typeof login.token === "string" ? login.token : ""
+  if (!kworkToken) {
+    if (login.needSelectTenant) {
+      throw new CloudError("这个账号需要先选择租户。请在灵基客户端里登录一次并选好租户，再回来登录。", 0, "TENANT_REQUIRED")
+    }
+    throw new CloudError("登录成功，但响应里没有 token")
+  }
+  const tt = await tenantToken(kworkToken, jar)
+  return cloudAccount({ login, tt, kworkToken, tenant, userId: login.userId || "", jar })
 }
 
 // ---- requests made by the account -------------------------------------

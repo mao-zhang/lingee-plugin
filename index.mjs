@@ -2,10 +2,11 @@
 // provider for OpenCode and magpie.
 //
 // Lingee ships no CLI. This plugin signs in to the same cloud endpoints the
-// Lingee sign-in window uses (account password or SMS), keeps the kwork token
-// in magpie, and calls the MaaS chat endpoint with the tenant token. Requests
-// carry only Lingee's own headers and a Lingee client User-Agent; nothing from
-// the agent or magpie is forwarded upstream.
+// Lingee sign-in window uses (Kingdee Cloud web authorization, account
+// password or SMS), keeps the kwork token in magpie, and calls the MaaS chat
+// endpoint with the tenant token. Requests carry only Lingee's own headers
+// and a Lingee client User-Agent; nothing from the agent or magpie is
+// forwarded upstream.
 
 import {
   maasBase,
@@ -20,6 +21,12 @@ import {
   loginByCode,
   verifyMfa,
   finishLogin,
+  oauth2Config,
+  authorizeUrl,
+  oauthTenants,
+  pickOAuthTenant,
+  oauthLogin,
+  finishOAuthLogin,
   tenantToken,
   maasHeaders,
   fetchPoints,
@@ -30,6 +37,7 @@ import {
   fetchGrowthOverview,
   claimDailySignIn,
 } from "./src/cloud.mjs"
+import { startCallbackServer } from "./src/loopback.mjs"
 
 const PROVIDER = "lingee"
 const PROVIDER_NAME = "金蝶灵基 Lingee"
@@ -304,9 +312,59 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
     },
   })
 
+  // The login window's "金蝶云授权登录", without the desktop client: the browser
+  // signs in at passport.kingdee.com and the callback page sends it back to a
+  // port of this machine (src/loopback.mjs), where the code is traded for the
+  // tokens. magpie opens the page and waits for the callback; when the browser
+  // is on another computer the page it ends on won't load, and its address
+  // pasted into magpie's Callback URL field is opened here instead.
+  //
+  // One sign-in at a time: a new one closes the listener of the last.
+  let kdcloudListener = null
+
+  const kdcloudMethod = {
+    type: "oauth",
+    label: "金蝶云授权登录",
+    authorize: async () => {
+      kdcloudListener?.close()
+      kdcloudListener = null
+      let cfg
+      let listener
+      try {
+        cfg = await oauth2Config()
+        listener = await startCallbackServer({ state: cfg.state })
+      } catch (e) {
+        return loginFailure(e)
+      }
+      kdcloudListener = listener
+      return {
+        url: authorizeUrl(cfg, listener.clientType),
+        instructions:
+          "在浏览器里登录金蝶云账号并授权，完成后会自动回到这里。" +
+          "浏览器在另一台电脑上时，把最后停住的那条 http://127.0.0.1:… 地址整条粘进 magpie 的「回调 URL」（Callback URL）输入框。",
+        method: "auto",
+        callback: async (_code, ctx = {}) => {
+          const jar = newJar()
+          try {
+            const hit = await listener.wait(ctx.signal)
+            const picked = pickOAuthTenant(await oauthTenants(hit, jar))
+            if (picked.error) return { type: "failed", error: picked.error }
+            const login = await oauthLogin({ code: hit.code, state: hit.state, tenantId: picked.tenant?.tenantId }, jar)
+            return await finishOAuthLogin(login, { tenant: picked.tenant, jar })
+          } catch (e) {
+            return loginFailure(e)
+          } finally {
+            listener.close()
+            if (kdcloudListener === listener) kdcloudListener = null
+          }
+        },
+      }
+    },
+  }
+
   const passwordMethod = {
     type: "oauth",
-    label: "灵基账号密码（无需客户端）",
+    label: "灵基账号密码",
     prompts: [
       {
         type: "text",
@@ -351,7 +409,7 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
 
   const smsMethod = {
     type: "oauth",
-    label: "灵基手机验证码（无需客户端）",
+    label: "灵基手机验证码",
     prompts: [
       {
         type: "text",
@@ -415,7 +473,7 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
 
     auth: {
       provider: PROVIDER,
-      methods: [passwordMethod, smsMethod],
+      methods: [kdcloudMethod, passwordMethod, smsMethod],
 
       // The tenant token is short-lived; the kwork token from the password
       // login is what trades for a new one. A lapsed kwork token means a new

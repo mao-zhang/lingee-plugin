@@ -2,7 +2,7 @@
 
 把 **金蝶灵基（Kingdee Lingee）** 的订阅变成 OpenCode / magpie 的供应商，让 Claude Code、Codex、Gemini CLI、OpenCode 等 harness 都能用你的灵基订阅。
 
-插件直接和 `app.lingee.com` 通信，用灵基账号密码或手机验证码登录，**不需要安装或运行灵基桌面端**；`magpie quota` 能显示积分额度。
+插件直接和 `app.lingee.com` 通信，用金蝶云授权（跳浏览器）、灵基账号密码或手机验证码登录，**不需要安装或运行灵基桌面端**；`magpie quota` 能显示积分额度。
 
 > 非官方插件，与金蝶无隶属关系。灵基的登录/模型接口不是公开 API，升级后可能变化；插件会明确报错而不是静默失败。
 
@@ -22,15 +22,25 @@ magpie plugin add opencode-lingee-auth
 magpie plugin login lingee
 ```
 
-会列出两种方式：
+会列出三种方式：
 
 | 方式 | 需要 | 说明 |
 | --- | --- | --- |
+| 金蝶云授权登录 | 浏览器 | 跳到 `passport.kingdee.com` 登录并授权，浏览器自动回到 magpie；和灵基客户端里的「金蝶云授权登录」走同一套接口 |
 | 灵基账号密码 | 账号 + 密码 | 手机号或邮箱；密码在内存里用灵基登录页的公钥 RSA 加密后发给 `work/auth/login`，不保存、不写日志 |
 | 灵基手机验证码 | 手机号 | 先发验证码，再在终端/应用里粘贴收到的验证码 |
 
+金蝶云授权登录的流程：
+
+- 插件向 `app.lingee.com` 要一次授权配置（clientId、授权页、回调页、服务端生成的 state），打开 `passport.kingdee.com/portal/login`，回调地址上的 `client_type` 是插件在本机随机端口上的地址；
+- 你在浏览器里登录金蝶云账号并授权，回调页 `app.lingee.com/auth/oauth2/callback` 按 `client_type` 把浏览器跳到 `http://127.0.0.1:<端口>/cb?…`（灵基客户端用的是 `kingdee-lingee://` 协议）；
+- 插件在本机收到 code 和 state，核对 state 后用 `/work/auth/user-tenants` 定租户、`/work/auth/oauth2/login` 换 kwork token，再换租户令牌；
+- 只有这个随机端口在监听，只接受带正确 state 的那一次回调，完成后 10 秒关闭；code 和 token 不写日志。
+
+浏览器不在本机时（magpie 跑在服务器、Docker 或 WSL 里），回调页最后跳到的本机地址打不开，浏览器会停在“无法访问”的页面，这是正常的：把地址栏里那条 `http://127.0.0.1:<端口>/cb?…` 整条粘进 magpie 的「回调 URL」输入框（英文界面是 Callback URL），magpie 会在本机打开它（和 Kiro 插件的做法一样）。WSL 下插件监听 `0.0.0.0`，Windows 浏览器经 `127.0.0.1` 能直接连上。
+
 - 账号格式：邮箱直接填写；手机号可填 `13800138000`、`86-13800138000` 或 `+86 13800138000`，插件会统一成灵基登录页使用的 `86-13800138000`。其他国家用 `1-4155551234` 这种“国家码-号码”格式。
-- **多租户**：如果账号属于多个租户，登录时会要求填“租户代码”（登录页里显示的租户 code/name/id 都可以）；只填一个默认租户时可以留空。
+- **多租户**：账号密码、手机验证码方式会要求填“租户代码”（登录页里显示的租户 code/name/id 都可以），只填一个默认租户时可以留空。金蝶云授权登录什么都不问：只有一个租户就用它，多个时用灵基给出的默认租户；多个又没有默认租户时会明确报错（见「限制」）。
 - **二次验证（MFA）**：如果灵基要求二次验证，插件会提示输入收到的验证码（magpie 的 code 步骤）。
 - **人机验证**：账号密码登录走的是灵基登录窗口自己的接口，正常不需要图形验证码；如果服务端触发风控要求验证码，会返回明确错误，此时可改用手机验证码方式。
 
@@ -104,10 +114,20 @@ magpie codex lingee/kimi-k3
 
 ### 登录
 
+金蝶云授权登录（和灵基客户端的「金蝶云授权登录」同一套接口）：
+
+- `GET https://app.lingee.com/auth/api/public/oauth2/config` 取 `clientId`、`authorizationUri`、`redirectUri` 和一次性的 `state`；
+- 打开 `authorizationUri?client_id=…&response_type=code&redirect_uri=<redirectUri>?client_type=http://127.0.0.1:<端口>/cb?x&state=…`；
+- 回调页按 `client_type` 把浏览器跳到本机端口，`src/loopback.mjs` 收到 `code` 和 `state`；
+- `POST /work/auth/user-tenants {code, state}` 定租户，`POST /work/auth/oauth2/login {code, state, tenantId}` 换 kwork token；
+- `GET /work/auth/tenant-token` 用 kwork token 换租户令牌（`tenantUserToken` / `tenantRefreshToken` / `expiresAt`）。
+
+账号密码 / 手机验证码：
+
 - `GET https://app.lingee.com/work/auth/rsa/publicKey` 取公钥；
 - `POST /work/auth/login`（密码用公钥 RSA/PKCS#1 v1.5 加密）或 `/send-login-code` + `/login-by-code`；
 - 如需要，`POST /work/auth/switch-tenant` 选租户；
-- `GET /work/auth/tenant-token` 用 kwork token 换租户令牌（`tenantUserToken` / `tenantRefreshToken` / `expiresAt`）。
+- `GET /work/auth/tenant-token` 用 kwork token 换租户令牌。
 
 ### 对话
 
@@ -136,9 +156,10 @@ magpie codex lingee/kimi-k3
 
 ## 限制
 
-- **云端接口不是公开 API**：账号密码/验证码/SMS 登录、积分和模型目录都来自灵基客户端自己的接口；服务端升级或调整风控后可能需要更新插件。
+- **云端接口不是公开 API**：金蝶云授权、账号密码/验证码/SMS 登录、积分和模型目录都来自灵基客户端自己的接口；服务端升级或调整风控后可能需要更新插件。
 - 需要能访问 `https://app.lingee.com`；测试环境可用 `LINGEE_CLOUD_BASE=https://test.lingee.com`，模型目录环境用 `LINGEE_ENV=production` 覆盖。
-- 多租户账号需要在登录时填租户代码；留空时使用默认租户。
+- 多租户账号用账号密码/验证码方式登录时要填租户代码；留空时使用默认租户。
+- **金蝶云授权登录不能中途选租户**：多个租户且灵基没有给出默认租户时会被拒绝。灵基客户端的做法是弹出选租户页面，选中的租户会存成默认（`/oauth2/login` 带 `setDefaultTenant: true`），下次自动选中。以后有需要，可以加一个「金蝶云授权登录（指定租户）」方式，在打开浏览器之前问租户代码；`oauthLogin` 已经留了 `setDefaultTenant` 参数。
 - 模型列表是 12 个客户端可见模型；套餐变化后由租户目录实时决定。
 - 灵基客户端没有“思考强度”选择器，插件是把模型元数据里的档位变成 magpie 的推理档位；档位对上游有效，但 low/high 在简单问题上差别可能很小。
 
@@ -156,7 +177,9 @@ magpie codex lingee/kimi-k3
 | `用户不存在或密码错误` | 检查账号格式（邮箱或 `86-138…`）和密码 |
 | 提示二次验证 | 按提示输入收到的验证码；若没有收到，重新登录或改用手机验证码 |
 | 提示需要图形验证码/风控 | 改用“灵基手机验证码”方式 |
-| `该账号属于多个租户` | 重新登录，在“租户代码”里填登录页显示的企业/租户 |
+| `该账号属于多个租户` | 账号密码/验证码方式：重新登录，在“租户代码”里填登录页显示的企业/租户。金蝶云授权登录：先在灵基客户端里登录一次并选好租户（那次选择会存成默认租户），或改用前两种方式 |
+| 金蝶云授权登录后浏览器停在“无法访问” | magpie 不在浏览器所在的电脑上：把地址栏里那条 `http://127.0.0.1:…` 整条粘进 magpie 的「回调 URL」 |
+| 金蝶云授权登录报 `认证失败` | code 已过期或已被用过：重新登录一次 |
 | 用一段时间后 401 | kwork token 过期；重新 `magpie plugin login lingee` |
 | 云端模型列表为空 | 检查 `LINGEE_ENV` 和网络/代理；或 `magpie provider test lingee` 看具体错误 |
 | 签到显示 inactive | 这个账号没有参与灵基成长计划，或签到未开启；在灵基客户端里确认 Growth Program |
@@ -167,6 +190,7 @@ magpie codex lingee/kimi-k3
 - `LINGEE_CLOUD_BASE`：云端基地址，默认 `https://app.lingee.com`
 - `LINGEE_ENV`：模型目录的 `env` 参数，默认 `production`
 - `LINGEE_USER_AGENT`：覆盖发往灵基的 User-Agent，默认模拟 `app/lingee/1.10.1`
+- `LINGEE_LOOPBACK_HOST`：金蝶云授权登录本机监听的地址；默认 WSL 下 `0.0.0.0`（Windows 浏览器经 `127.0.0.1` 访问），其他系统 `127.0.0.1`
 
 ## 开发与测试
 
@@ -178,7 +202,9 @@ bun test                      # 单元测试（不需要账号）
 
 - 云端账号（真实账号）：账号密码登录、租户令牌交换、`provider test`（约 0.5–0.7 s）、`magpie quota`（订阅积分 / 共享积分 / 有效期）、云端直连对话和经 magpie 网关的对话（含 `reasoning_effort`）全部通过；带 `Authorization: Bearer magpie` 和 Claude Code 头的网关请求返回 200，上游只收到灵基租户令牌和灵基 UA。
 - 长上下文实测：DeepSeek V4.1 Flash 在 212,864 / 508,952 / 970,963 输入 token 时均返回 200，超过 100 万 token 返回 `Range of input length should be [1, 1000000]`；DeepSeek V4 Pro 在 508,670 token 时返回 200。结论是这两个模型的真实输入上限为 1M，客户端统一上报的 200k 只是保守值。
-- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、签到、令牌刷新和账户构建的端到端测试，27 个测试全部通过。
+- 本地模拟的 `app.lingee.com` 覆盖了登录后的 loader（请求头白名单、模型键、思考参数）、模型目录、积分、签到、令牌刷新和账户构建的端到端测试，以及金蝶云授权登录的整条链路（配置、回调监听、租户、换 token），35 个测试全部通过。
+- 金蝶云授权登录用真实账号在 2026-12-15 验证过：授权页（`redirect_uri` 带 `client_type=http://127.0.0.1:<端口>/cb?x`）能正常登录授权，回调页把浏览器跳回本机端口（Windows 浏览器 → WSL 监听 `0.0.0.0`），state 核对一致，`user-tenants` / `oauth2/login` / `tenant-token` / 积分 / 模型目录全部 200；magpie 的「回调 URL」粘贴路径用它的 `loopbackPorts` 逻辑验证过能识别我们的端口。
+- 多租户账号的金蝶云授权登录没有真实账号可验证，行为按灵基客户端的代码实现（单租户、默认租户；需要选择时报错）。
 - 签到接口用真实账号验证过：`overview` 的字段与客户端一致；首次 `magpie accounts checkin` 返回 `claimed +5`，再跑一次返回 `done`（already），不会重复领取。
 - 测试和仓库里不使用真实密码；SMS/MFA 的完整分支依赖服务端实际触发，遇到时按终端提示输入验证码即可。
 
