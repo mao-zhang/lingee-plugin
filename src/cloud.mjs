@@ -593,7 +593,11 @@ export async function claimDailySignIn(auth) {
 
 export async function fetchTenantCatalog(auth, env = process.env.LINGEE_ENV || "production") {
   if (!auth?.access && !auth?.token) throw new CloudError("这个账号没有云端令牌，无法读取模型目录", 401, "NO_TOKEN")
-  const res = await fetch(`${maasBase()}/lingee/model-config?env=${encodeURIComponent(env)}`, {
+  const query = new URLSearchParams({ env: String(env) })
+  // The client asks with the tenant id: the tenant's own rows then take the
+  // place of the shared ones for the same level.
+  if (auth?.tenantId) query.set("tenantId", String(auth.tenantId))
+  const res = await fetch(`${maasBase()}/lingee/model-config?${query}`, {
     headers: {
       ...maasHeaders(auth),
       Accept: "application/json",
@@ -615,82 +619,241 @@ export async function fetchTenantCatalog(auth, env = process.env.LINGEE_ENV || "
   return data
 }
 
-// The model the local maas-proxy sends upstream for a chat turn: the
-// catalog's work_manage/<level>/default/lg_harness_turn entry. The level is
-// the one in the model's base build entry (fast for DeepSeek Flash, the
-// family name for GLM/Kimi/Qwen…).
-function turnKeyOf(rows, base) {
-  const baseId = String(base?.lingeeModelId ?? "")
-  const prefix = baseId.split("/").slice(0, 2).join("/") || "lg:production"
-  const level = baseId.split("/")[2] || ""
-  if (level) {
-    const exact = `${prefix}/work_manage/${level}/default/lg_harness_turn`
-    const hit = rows.find((r) => String(r.lingeeModelId ?? "") === exact)
-    if (hit) return hit.lingeeModelId
-  }
-  const generic =
-    rows.find(
-      (r) =>
-        r.domain === "work_manage" &&
-        String(r.subDomain ?? "") === "default" &&
-        /\/lg_harness_turn$/.test(String(r.lingeeModelId ?? "")),
-    ) ||
-    rows.find((r) => r.domain === "work_manage" && /\/lg_harness_turn$/.test(String(r.lingeeModelId ?? "")))
-  return generic?.lingeeModelId || baseId || ""
+// ---- the tenant's model catalog -----------------------------------------
+// The catalog lists every capability key of every model the tenant has, each
+// with the domain, level and scene it serves. The desktop client's 开发 model
+// picker (lingeebuild's own web UI) asks for it with the tenant id
+// (?env=production&tenantId=…) and offers the rows of the "build" domain: the
+// tenant's own rows, then the shared rows of the default scene, ordered by
+// level (the fast / deep / expert tiers, then the models) and by the row's
+// orderNumber. A row carries what the client shows for its entry: the points
+// rate, the limits and modalities (capability, a JSON string), the reasoning
+// efforts the user may pick (modelLevelProps) and the upstream defaults of
+// the row (customProperties).
+
+// The domains a chat turn's key may come from, best first: the harness turn
+// key of the level when there is one, else the entry's own build key, which
+// is what the desktop client sends. Upstream takes every one of them
+// (checked with a real account); they differ only in the defaults their row
+// carries.
+const TURN_DOMAINS = ["work_manage", "work", "task", "work_daily_office", "manage_ling"]
+
+const BUILD_DOMAINS = new Set(["build", "build_kd_claude"])
+// The tiers the picker groups above the models. They offer no reasoning
+// effort of their own, whatever their row says.
+const TIER_RANK = { fast: 0, deep: 1, expert: 2 }
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"])
+// A row that lists no efforts still gets these three in the client: GLM-5.4's
+// row says nothing, and its picker offers 低 / 高 / 极致.
+const UNLISTED_EFFORTS = ["low", "high", "max"]
+// The context windows the client offers: these four steps, up to what the
+// row's capability allows (1M when it says nothing), plus that limit itself
+// when it is not one of them. The picker's own choice is the lowest, 200K.
+const CONTEXT_STEPS = [200000, 400000, 600000, 1000000]
+const CONTEXT_CEILING = 1000000
+const CONTEXT_DEFAULT = 200000
+
+function text(value) {
+  return String(value ?? "").trim()
 }
 
-// The tenant catalog lists every capability alias; keep one row per chat
-// model, with its points multiplier and the capability key a turn uses.
-export function parseTenantCatalog(json) {
-  const rows = Array.isArray(json?.data) ? json.data : []
-  const byModel = new Map()
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue
-    if (row.enabled === false || row.enabled === "false" || row.enabled === 0) continue
-    if (row.modelType && row.modelType !== "LLM") continue
-    const modelId = String(row.modelId ?? "")
-    if (!modelId || modelId.startsWith("lg:")) continue
-    if (/text2image|seedream/i.test(`${modelId} ${row.lingeeModelId ?? ""}`)) continue
-    if (!byModel.has(modelId)) byModel.set(modelId, [])
-    byModel.get(modelId).push(row)
-  }
-  const out = {}
-  for (const [modelId, list] of byModel) {
-    const base =
-      list.find(
-        (r) =>
-          r.domain === "build" &&
-          String(r.subDomain ?? "") === "default" &&
-          /\/default$/.test(String(r.lingeeModelId ?? "")),
-      ) || list.find((r) => /\/default$/.test(String(r.lingeeModelId ?? "")))
-    const turnId = turnKeyOf(list, base)
-    const chosen = list.find((r) => String(r.lingeeModelId ?? "") === turnId) || base || list[0]
-    const rate = Number(chosen?.consumptionCoefficient ?? base?.consumptionCoefficient)
-    out[modelId] = {
-      modelId,
-      ...(Number.isFinite(rate) && rate > 0 ? { rate } : {}),
-      turnId,
-      level: String(chosen?.modelLevel || base?.modelLevel || ""),
-      domain: String(chosen?.domain || ""),
+function tierRank(level) {
+  return Object.hasOwn(TIER_RANK, level) ? TIER_RANK[level] : 99
+}
+
+function numberOf(value) {
+  const n = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+function objectOf(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null
+}
+
+// capability is a JSON string on the row, empty or null when the catalog has
+// none for it.
+function capabilityOf(row) {
+  const raw = row?.capability
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      return objectOf(JSON.parse(raw))
+    } catch {
+      return null
     }
   }
-  return out
+  return objectOf(raw)
 }
 
-// What the Lingee client adds to a chat turn, per model family: DeepSeek
-// Flash runs thinking on at low effort, GLM/Kimi at high effort with tool
-// streaming, Qwen3.8 Flash keeps thinking off. A request that already names
-// an effort (magpie's variants) keeps it.
+function usableRow(row) {
+  if (!row || typeof row !== "object") return false
+  if (row.enabled === false || row.enabled === "false" || row.enabled === 0) return false
+  if (row.modelType && row.modelType !== "LLM") return false
+  const modelId = String(row.modelId ?? "")
+  if (!modelId || modelId.startsWith("lg:")) return false
+  return !/text2image|seedream/i.test(`${modelId} ${row.lingeeModelId ?? ""}`)
+}
+
+// The picker's rows, in the client's order: the tenant's own rows first,
+// then the shared rows of the default scene. Without a tenant id (a catalog
+// read without one) the rows that name a tenant or a sub-domain of their own
+// stand in for the first group.
+function pickerRows(usable, tenantId) {
+  const build = usable.filter((r) => BUILD_DOMAINS.has(text(r.domain)))
+  const tenant = text(tenantId)
+  const own = build.filter((r) =>
+    tenant
+      ? text(r.subDomain) === tenant || text(r.tenantId) === tenant
+      : !!(r.tenantId || (r.subDomain && text(r.subDomain) !== "default")),
+  )
+  const shared = build.filter((r) => text(r.scene) === "default" && text(r.subDomain) === "default" && !r.tenantId)
+  return [...own, ...shared]
+}
+
+// The context windows the client offers for a row.
+function contextSteps(cap) {
+  const ceiling = Math.min(numberOf(cap?.limit?.context) ?? CONTEXT_CEILING, CONTEXT_CEILING)
+  const steps = CONTEXT_STEPS.filter((step) => step <= ceiling)
+  if (!steps.includes(ceiling)) steps.push(ceiling)
+  return steps
+}
+
+// The reasoning efforts the client offers for a row: the ones its
+// modelLevelProps lists, or, for a row that lists none, the three the client
+// shows anyway (seen on GLM-5.4). A tier offers none.
+function effortsOf(row, level) {
+  if (tierRank(level) !== 99) return []
+  const props = objectOf(row.modelLevelProps) ?? {}
+  const listed = Array.isArray(props.reasoningEffortOptions)
+    ? props.reasoningEffortOptions.filter((e) => EFFORTS.has(e))
+    : []
+  return listed.length > 0 ? listed : UNLISTED_EFFORTS
+}
+
+// The entry's default effort: the row's own upstream default when it is one
+// of the offered efforts, else the one modelLevelProps names.
+function effortDefaultOf(row, efforts) {
+  const custom = objectOf(row.customProperties) ?? {}
+  const props = objectOf(row.modelLevelProps) ?? {}
+  return [custom.reasoning_effort, props.reasoningEffortDefault].find((e) => efforts.includes(e)) ?? ""
+}
+
+// The row whose key a chat turn of this entry sends: a lg_harness_turn key
+// of the same model and level under the best domain, else the entry's own
+// build key.
+function turnRowOf(same, entry) {
+  for (const domain of TURN_DOMAINS) {
+    const hit = same.find(
+      (r) => text(r.domain) === domain && text(r.subDomain) === "default" && text(r.scene) === "lg_harness_turn",
+    )
+    if (hit) return hit
+  }
+  return entry
+}
+
+// The output cap the level's chat rows carry, for an entry whose own row and
+// chat row say nothing: a tenant's own model has no chat row of its own.
+function levelTurnMaxTokens(usable, level) {
+  for (const domain of TURN_DOMAINS) {
+    const hit = usable.find(
+      (r) =>
+        text(r.modelLevel) === level &&
+        text(r.domain) === domain &&
+        text(r.subDomain) === "default" &&
+        text(r.scene) === "lg_harness_turn",
+    )
+    if (hit) return numberOf(objectOf(hit.customProperties)?.max_tokens)
+  }
+  return null
+}
+
+function entryOf(row, usable) {
+  const modelId = String(row.modelId)
+  const level = text(row.modelLevel)
+  const same = usable.filter((r) => String(r.modelId) === modelId && text(r.modelLevel) === level)
+  const props = objectOf(row.modelLevelProps) ?? {}
+  // the client reads the window and the efforts off the entry's own row
+  const own = capabilityOf(row)
+  const cap = own ?? same.map(capabilityOf).find(Boolean) ?? null
+  const turn = turnRowOf(same, row)
+  const turnCustom = objectOf(turn.customProperties) ?? {}
+  const input = Array.isArray(cap?.modalities?.input) ? cap.modalities.input : []
+  const steps = contextSteps(own)
+  const efforts = effortsOf(row, level)
+  return {
+    modelId,
+    level,
+    name: String(row.modelLevelDesc || level || modelId),
+    // the entry's own key: a tier's is the same for every model that serves it
+    key: String(row.lingeeModelId || ""),
+    turnId: String(turn.lingeeModelId || row.lingeeModelId || ""),
+    // 0 a chat turn's own key, 1 the build key itself
+    turnRank: turn === row ? 1 : 0,
+    order: numberOf(row.orderNumber),
+    rate: numberOf(props.rate ?? row.consumptionCoefficient),
+    // the largest window the client lets the user pick
+    context: steps[steps.length - 1],
+    contextOptions: steps,
+    contextDefault: [...steps].reverse().find((step) => step <= CONTEXT_DEFAULT) ?? steps[0],
+    output: numberOf(cap?.limit?.output) ?? numberOf(turnCustom.max_tokens) ?? levelTurnMaxTokens(usable, level),
+    efforts,
+    effortDefault: effortDefaultOf(row, efforts),
+    image: input.includes("image") || cap?.attachment === true,
+    video: input.includes("video"),
+    reasoning: cap?.reasoning !== false,
+  }
+}
+
+// The picker's order: the tiers, then the models by the row's orderNumber (a
+// row without one goes last); the entry with a turn key of its own wins a
+// tie, then the name.
+function compareEntries(a, b) {
+  if (tierRank(a.level) !== tierRank(b.level)) return tierRank(a.level) - tierRank(b.level)
+  const order = (e) => e.order ?? Number.POSITIVE_INFINITY
+  if (order(a) !== order(b)) return order(a) - order(b)
+  if (a.turnRank !== b.turnRank) return a.turnRank - b.turnRank
+  return a.name.localeCompare(b.name)
+}
+
+// The tenant catalog -> the entries the client's 开发 picker offers, in its
+// order. Two models can share one entry (a tier is several models at once):
+// it is kept once, with the best turn key of the two.
+export function parseTenantCatalog(json, { tenantId = "" } = {}) {
+  const usable = (Array.isArray(json?.data) ? json.data : []).filter(usableRow)
+  const entries = pickerRows(usable, tenantId).map((r) => entryOf(r, usable))
+  entries.sort(compareEntries)
+  const keys = new Set()
+  const models = new Set()
+  return entries.filter((e) => {
+    const model = `${e.modelId}/${e.level}`
+    if (!e.key || keys.has(e.key) || models.has(model)) return false
+    keys.add(e.key)
+    models.add(model)
+    return true
+  })
+}
+
+// What the Lingee client adds to a chat turn, by the level in the turn's
+// key: the catalog's own defaults for that key (customProperties of the row
+// it comes from). A request that already names an effort (magpie's variants)
+// keeps it.
 const TUNING = {
+  // the tiers
   fast: { thinking: true, effort: "low" },
+  deep: { thinking: true, effort: "high" },
+  expert: { thinking: true, effort: "high", toolStream: true },
+  // the models
+  "DeepSeek-V4.1-Flash": { thinking: true },
   "DeepSeek-V4-Pro": { thinking: true, effort: "high" },
   "GLM-5.2": { effort: "high", toolStream: true },
   "GLM-5.3": { effort: "high", toolStream: true },
+  "GLM-5.3-Flash": { effort: "high" },
+  "GLM-5.4": { effort: "high", toolStream: true },
   "Kimi-K3": { effort: "high", toolStream: true },
   "Kimi-K3.1-Pro": { effort: "high", toolStream: true },
   "Qwen3.6-Plus": { thinking: true, effort: "medium" },
-  "Qwen3.8-Flash": { thinking: false },
-  "Qwen3.8-Max": { thinking: true, effort: "high" },
+  "Qwen3.8-Flash": { thinking: false, toolStream: true },
+  "Qwen3.8-Max": { effort: "medium", toolStream: true },
+  "Qwen4-Max": { effort: "medium", toolStream: true },
   "Step-5-Preview": { thinking: true, effort: "medium" },
   Hy4: { thinking: true, effort: "high" },
 }

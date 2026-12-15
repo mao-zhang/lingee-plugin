@@ -42,53 +42,33 @@ import { startCallbackServer } from "./src/loopback.mjs"
 const PROVIDER = "lingee"
 const PROVIDER_NAME = "金蝶灵基 Lingee"
 
-// The models Lingee's own client lists for a typical tenant, with the fields
-// its client reports. Used before the first live catalog read and as metadata
-// for models the tenant catalog does not describe.
-// Lingee's client reports 200k context for every kingdee-maas model, but that
-// is a conservative client-side value. DeepSeek V4.1 Flash / V4 Pro accept
-// 1,000,000 input tokens upstream (verified: ~971k accepted; >1M rejected
-// with "Range of input length should be [1, 1000000]"). The other models are
-// marked 1M from their native metadata (~1M each), without individual probes.
+// What the plugin lists before it can read a tenant's catalog (no sign-in
+// yet): the chat models Lingee's client has offered, with the fields its
+// client reports. Once signed in, the catalog decides the list, its order,
+// rates, context windows and efforts; this table only fills in what the
+// catalog does not carry, the price per token and the output cap.
+// The context windows are the largest the client's picker offers (its own
+// choice is 200K). DeepSeek V4.1 Flash / V4 Pro accept 1,000,000 input tokens
+// upstream (verified: ~971k accepted; >1M rejected with "Range of input
+// length should be [1, 1000000]"). The other models are marked 1M from their
+// native metadata (~1M each), without individual probes.
 const FALLBACK = [
-  { id: "deepseek-v4.1-flash-prd", name: "DeepSeek V4.1 Flash", ctx: 1000000, out: 384000, image: true, cost: [0.29754, 1.19015, 0.01488] },
-  { id: "deepseek-v4-pro-prd", name: "DeepSeek V4 Pro", ctx: 1000000, out: 384000, image: false, cost: [0.435, 0.87, 0.003625] },
-  { id: "glm-5.2-high-prd", name: "GLM-5.2 High", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
-  { id: "glm-5.2-max-prd", name: "GLM-5.2 Max", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
-  { id: "glm-5.3-high-prd", name: "GLM-5.3 High", ctx: 1000000, out: 131072, image: false, cost: [1.4, 4.4, 0.26] },
-  { id: "kimi-k3-prd", name: "Kimi K3", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
-  { id: "kimi-k3.1-pro-prd", name: "Kimi K3.1 Pro", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
-  { id: "qwen3.6-plus-prd", name: "Qwen3.6 Plus", ctx: 1000000, out: 65536, image: true, cost: [0.5, 3, 0.05] },
-  { id: "qwen3.8-flash-prd", name: "Qwen3.8 Flash", ctx: 1000000, out: 131072, image: true, cost: [0.11875, 0.40073, 0.01187] },
-  { id: "qwen3.8-max-prd", name: "Qwen3.8 Max", ctx: 1000000, out: 131072, image: true, cost: [1.77744, 5.33231, 0.22218] },
-  { id: "step-5-preview-prd", name: "Step-5 Preview", ctx: 1000000, out: 65536, in: 1000000, image: true, cost: [0.959, 2.741, 0.048] },
-  { id: "tencent-hy4-prd", name: "Tencent Hunyuan 4", ctx: 1000000, out: 64000, image: true, cost: [0.834, 2.501, 0.042] },
+  { id: "deepseek-v4.1-flash-prd", level: "DeepSeek-V4.1-Flash", name: "DeepSeek V4.1 Flash", ctx: 1000000, out: 384000, image: true, cost: [0.29754, 1.19015, 0.01488] },
+  { id: "deepseek-v4-pro-prd", level: "DeepSeek-V4-Pro", name: "DeepSeek V4 Pro", ctx: 1000000, out: 384000, image: false, cost: [0.435, 0.87, 0.003625] },
+  { id: "glm-5.2-high-prd", level: "GLM-5.2", name: "GLM-5.2 High", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
+  { id: "glm-5.2-max-prd", level: "GLM-5.2", name: "GLM-5.2 Max", ctx: 1000000, out: 128000, image: false, cost: [1.1, 3.851, 0.275] },
+  { id: "glm-5.3-high-prd", level: "GLM-5.3", name: "GLM-5.3 High", ctx: 1000000, out: 131072, image: false, cost: [1.4, 4.4, 0.26] },
+  { id: "kimi-k3-prd", level: "Kimi-K3", name: "Kimi K3", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
+  { id: "kimi-k3.1-pro-prd", level: "Kimi-K3.1-Pro", name: "Kimi K3.1 Pro", ctx: 1000000, out: 131072, image: true, cost: [3, 15, 0.3] },
+  { id: "qwen3.6-plus-prd", level: "Qwen3.6-Plus", name: "Qwen3.6 Plus", ctx: 1000000, out: 65536, image: true, cost: [0.5, 3, 0.05] },
+  { id: "qwen3.8-flash-prd", level: "Qwen3.8-Flash", name: "Qwen3.8 Flash", ctx: 1000000, out: 131072, image: true, cost: [0.11875, 0.40073, 0.01187] },
+  { id: "qwen3.8-max-prd", level: "Qwen3.8-Max", name: "Qwen3.8 Max", ctx: 1000000, out: 131072, image: true, cost: [1.77744, 5.33231, 0.22218] },
+  { id: "step-5-preview-prd", level: "Step-5-Preview", name: "Step-5 Preview", ctx: 1000000, out: 65536, in: 1000000, image: true, cost: [0.959, 2.741, 0.048] },
+  { id: "tencent-hy4-prd", level: "Hy4", name: "Tencent Hunyuan 4", ctx: 1000000, out: 64000, image: true, cost: [0.834, 2.501, 0.042] },
 ]
 
 function keyOf(apiId) {
   return String(apiId).replace(/-prd$/, "")
-}
-
-// The reasoning levels Lingee's own model picker offers; magpie sends the
-// chosen one as reasoning_effort.
-const VARIANT_LEVELS = {
-  "deepseek-v4.1-flash": ["low", "high", "max"],
-  "deepseek-v4-pro": ["high", "max"],
-  "glm-5.2-high": ["high", "max"],
-  "glm-5.2-max": ["high", "max"],
-  "glm-5.3-high": ["low", "high", "max"],
-  "kimi-k3": ["low", "high", "max"],
-  "kimi-k3.1-pro": ["low", "high", "max"],
-  "qwen3.6-plus": ["low", "medium", "high"],
-  "qwen3.8-flash": ["low", "medium", "xhigh"],
-  "qwen3.8-max": ["low", "medium", "xhigh"],
-  "step-5-preview": ["low", "medium", "high"],
-  "tencent-hy4": ["high"],
-}
-
-function variantsOf(apiId) {
-  const levels = VARIANT_LEVELS[keyOf(apiId)] || []
-  return Object.fromEntries(levels.map((level) => [level, { reasoningEffort: level }]))
 }
 
 function configModel(id, name, limit, image, cost) {
@@ -99,7 +79,6 @@ function configModel(id, name, limit, image, cost) {
     reasoning: true,
     tool_call: true,
     modalities: { input: image ? ["text", "image"] : ["text"] },
-    variants: variantsOf(id),
   }
   if (limit.input) m.limit.input = limit.input
   if (Array.isArray(cost)) m.cost = { input: cost[0], output: cost[1], cache_read: cost[2], cache_write: 0 }
@@ -175,57 +154,72 @@ function runtimeModel(raw, keyOverride, apiUrl = maasBase(), nameOverride = "") 
         interleaved: false,
       },
       release_date: typeof raw.release_date === "string" ? raw.release_date : "",
-      variants:
-        raw.variants && typeof raw.variants === "object" && !Array.isArray(raw.variants) && Object.keys(raw.variants).length > 0
-          ? raw.variants
-          : variantsOf(key),
     },
   ]
 }
 
-// The cloud account's catalog: the tenant's enabled chat models, with the
-// plan's points multiplier. Built-in metadata fills in what the catalog does
-// not carry (limits, image input).
-function catalogFromCloud(json) {
-  const catalog = parseTenantCatalog(json)
-  // The client shows this curated set; the tenant catalog also carries
-  // pre-release, internal and routing-only entries. Keep the curated ones,
-  // and if the plan has none of them, the other normal-looking chat models.
-  const known = new Set(FALLBACK.map((m) => m.id))
-  let entries = Object.entries(catalog).filter(([id]) => known.has(id))
-  if (entries.length === 0) {
-    entries = Object.entries(catalog).filter(
-      ([id]) => !/-pre$/.test(id) && !/itwork/i.test(id) && !/-chat$/.test(id),
-    )
-  }
+// The ids the plugin published before it named entries by their level; kept
+// so a model already picked in magpie stays picked.
+const LEGACY_IDS = { "GLM-5.3": "glm-5.3-high", "GLM-5.2": "glm-5.2-max", Hy4: "tencent-hy4" }
+
+// An entry's id in magpie is its level, as the client names it (GLM-5.4 →
+// glm-5.4, 快速 → fast): the level is what the client shows, and what stays
+// the same when the catalog swaps the model behind it.
+function slugOf(text) {
+  return String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+}
+
+function entryId(level) {
+  return Object.hasOwn(LEGACY_IDS, level) ? LEGACY_IDS[level] : slugOf(level)
+}
+
+// The cloud account's catalog: the entries the client's 开发 model picker
+// offers, in its order, with the points multiplier and the context window,
+// efforts, limits and modalities the client offers each. Built-in metadata
+// fills in what the catalog does not carry (the price per token).
+function catalogFromCloud(json, { tenantId = "" } = {}) {
   const out = {}
-  for (const [modelId, meta] of entries) {
-    const f = FALLBACK.find((m) => m.id === modelId)
-    const apiId = meta.turnId || modelId
+  const names = new Set()
+  for (const e of parseTenantCatalog(json, { tenantId })) {
+    const f = FALLBACK.find((m) => m.id === e.modelId) ?? FALLBACK.find((m) => m.level === e.level)
+    const base = entryId(e.level) || keyOf(e.modelId) || "model"
+    let key = base
+    for (let n = 2; key in out; n++) key = `${base}-${n}`
+    let name = e.name
+    for (let n = 2; names.has(name); n++) name = `${e.name} ${n}`
+    names.add(name)
     const raw = {
-      id: apiId,
-      api: { id: apiId },
+      id: e.turnId,
+      api: { id: e.turnId },
       capabilities: {
         temperature: true,
-        reasoning: true,
-        attachment: f?.image === true,
+        reasoning: e.reasoning,
+        attachment: e.image,
         toolcall: true,
-        input: { text: true, image: f?.image === true },
+        input: { text: true, image: e.image, video: e.video },
         output: { text: true },
       },
-      limit: { context: f?.ctx ?? 200000, output: f?.out ?? 32768, input: f?.in },
+      limit: {
+        // the largest context window the client lets the user pick
+        context: e.context ?? f?.ctx ?? 200000,
+        output: e.output ?? f?.out ?? 32768,
+        input: f?.in,
+      },
       cost: f ? { input: f.cost[0], output: f.cost[1], cache: { read: f.cost[2], write: 0 } } : undefined,
       status: "active",
     }
-    const hit = runtimeModel(raw, keyOf(modelId), maasBase(), prettyName(modelId))
+    const hit = runtimeModel(raw, key, maasBase(), name)
     if (!hit) continue
-    if (meta.rate) hit[1].rate = meta.rate
-    out[hit[0]] = hit[1]
+    // The efforts the client offers for this entry, as magpie's variants.
+    // An entry without any (a tier) has none.
+    hit[1].variants = Object.fromEntries(e.efforts.map((effort) => [effort, { reasoningEffort: effort }]))
+    if (e.rate) hit[1].rate = e.rate
+    out[key] = hit[1]
   }
-  const order = new Map(FALLBACK.map((m, i) => [keyOf(m.id), i]))
-  return Object.fromEntries(
-    Object.entries(out).sort((a, b) => (order.get(a[0]) ?? 999) - (order.get(b[0]) ?? 999)),
-  )
+  return out
 }
 
 // A tiny OpenAI-shaped error body, so the agent shows the real reason.
@@ -606,7 +600,7 @@ export const LingeeAuthPlugin = async ({ client } = {}) => {
       async models(provider, { auth } = {}) {
         if (auth?.source !== "cloud" || !auth?.token) return provider?.models ?? {}
         try {
-          const live = catalogFromCloud(await fetchTenantCatalog(auth))
+          const live = catalogFromCloud(await fetchTenantCatalog(auth), { tenantId: auth.tenantId })
           if (Object.keys(live).length > 0) return live
         } catch (e) {
           if (e?.status === 401 || e?.status === 403) {

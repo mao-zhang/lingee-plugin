@@ -83,31 +83,45 @@ magpie codex lingee/kimi-k3
 
 ## 模型
 
-插件向 magpie 提供灵基客户端当前展示的 12 个聊天模型（从租户目录里筛选，带订阅的积分倍率）：
+插件把灵基桌面端「开发」页模型选择器里的条目原样提供给 magpie。客户端读的是租户目录 `GET /maas/proxy/v1/lingee/model-config?env=production&tenantId=<租户>`（它自己的 sidecar 调的是 `/maas/v1/lingee/model-config`），取 `domain` 为 `build` / `build_kd_claude` 的行：租户自己的行在前，公共的默认场景行在后，按档位（快速 → 深度 → 专家）和 `orderNumber` 排序。客户端上新加的模型不用改插件，登录后自动出现。
 
-| 模型 | 请求模型（上游能力键） | 上下文 | 输出 |
-| --- | --- | --- | --- |
-| DeepSeek V4.1 Flash | `work_manage/fast/default/lg_harness_turn` | 1M | 384k |
-| DeepSeek V4 Pro | `work_manage/DeepSeek-V4-Pro/default/lg_harness_turn` | 1M | 384k |
-| GLM-5.2 High / Max | `build/deep/default/default` / `work_manage/GLM-5.2/...` | 1M | 128k |
-| GLM-5.3 High | `work_manage/expert/default/lg_harness_turn` | 1M | 131k |
-| Kimi K3 | `work_manage/Kimi-K3/default/lg_harness_turn` | 1M | 131k |
-| Kimi K3.1 Pro | `build/Kimi-K3.1-Pro/default/default` | 1M | 131k |
-| Qwen3.6 Plus | `qwen3.6-plus-prd` | 1M | 65k |
-| Qwen3.8 Flash | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 1M | 131k |
-| Qwen3.8 Max | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1M | 131k |
-| Step-5 Preview | `build/Step-5-Preview/default/default` | 1M | 65k |
-| Tencent Hunyuan 4 | `build/Hy4/default/default` | 1M | 64k |
+当前租户的目录（2026-12-15）：
 
-- 实际请求模型由租户目录（`/maas/proxy/v1/lingee/model-config`）动态决定；上表是当前租户的结果。
-- 上下文不是租户目录返回的：`model-config` 只有模型键、类型、积分倍率等字段，没有上下文长度；灵基客户端对 `kingdee-maas` 的所有模型都上报 200k，这是客户端的保守值。插件现在统一按 1M 标记：DeepSeek V4.1 Flash / V4 Pro 已实测确认 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）；其余模型按各自的原生元数据（大多也在 1M 左右）标记，未逐个实测。输出上限也来自客户端元数据，未逐个实测。
+| 选择器里的名字 | magpie 里的 id | 上游能力键 | 积分倍率 | 上下文 | 输出 | 推理档位 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 快速 | `fast` | `work_manage/fast/default/lg_harness_turn` | 0.3 | 1M | 393k | 无 |
+| 深度 | `deep` | `build/deep/default/default` | 0.9 | 1M | 131k | 无 |
+| 专家 | `expert` | `build/expert/default/default` | 1.2 | 1M | 131k | 无 |
+| GLM-5.4 | `glm-5.4` | `build/GLM-5.4/default/default/kwork` | 1.6 | 1M | 131k | low / high / max |
+| GLM-5.3 | `glm-5.3-high` | `build/GLM-5.3/default/default/kwork` | 1.2 | 1M | 131k | low / high / max |
+| GLM-5.3-Flash | `glm-5.3-flash` | `build/GLM-5.3-Flash/default/default/kwork` | 0.2 | 1M | 32k | low / high / max |
+| GLM-5.2 | `glm-5.2-max` | `work_manage/GLM-5.2/default/lg_harness_turn` | 1.2 | 1M | 131k | high / max |
+| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 32k | low / high / xhigh |
+| Qwen3.8-Max | `qwen3.8-max` | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1.6 | 1M | 131k | low / medium / xhigh |
+| Qwen3.8-Flash | `qwen3.8-flash` | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 0.1 | 1M | 131k | low / medium / xhigh |
+| Kimi-K3.1-Pro | `kimi-k3.1-pro` | `work/Kimi-K3.1-Pro/default/lg_harness_turn` | 3.4 | 1M | 131k | low / medium / high / max |
+| Kimi-K3 | `kimi-k3` | `work_manage/Kimi-K3/default/lg_harness_turn` | 3 | 1M | 131k | low / high / max |
+| Step-5-Preview | `step-5-preview` | `work_daily_office/Step-5-Preview/default/lg_harness_turn` | 0.8 | 1M | 65k | low / medium / high |
+| Hy4 | `tencent-hy4` | `work/Hy4/default/lg_harness_turn` | 0.5 | 1M | 64k | high |
+| DeepSeek-V4.1-Flash | `deepseek-v4.1-flash` | `work/DeepSeek-V4.1-Flash/default/lg_harness_turn` | 0.3 | 1M | 393k | low / high / max |
+| DeepSeek-V4-Pro | `deepseek-v4-pro` | `work_manage/DeepSeek-V4-Pro/default/lg_harness_turn` | 1 | 1M | 131k | high / max |
+
+- **id**：条目在 magpie 里的 id 就是它在客户端里的档位名（`GLM-5.4` → `glm-5.4`，`快速` → `fast`），档位背后的模型换了 id 也不变。已经发布过的 id 保持原样（`glm-5.3-high`、`glm-5.2-max`、`tencent-hy4`）。
+- **快速 / 深度 / 专家** 是客户端里的档位，不是某个模型：它们的键在目录里是几个模型共用的，插件每个档位只留一条。客户端不给档位提供「思考强度」，插件也不提供。
+- **能力键**：优先用目录里该模型同一档位的 `work_manage/…/lg_harness_turn`，没有就依次取 `work`、`task`、`work_daily_office`、`manage_ling` 的对话键，再没有就用选择器那一行自己的键（租户自己的模型和深度、专家档位属于这一种，桌面端发的也是这个键）。这些键都用真实账号发过一次对话确认可用。
+- **上下文**按客户端的规则算：固定四档 200K / 400K / 600K / 1M，按该行 `capability.limit.context` 截断（没写就按 1M），magpie 里填用户能选到的最大值；客户端自己默认选 200K，magpie 没有这个选择器。DeepSeek V4.1 Flash / V4 Pro 实测确认上游接受 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）。
+- **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（GLM-5.3-Flash、Qwen4-Max）在这里显示 32k，客户端显示 131k。
+- **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件只按档位补上能力键那一行的上游默认值，客户端自己默认选的是选择器那一行的 `customProperties.reasoning_effort`。
+- **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按上面的倍率计。
+- 客户端下架的模型会跟着消失（例如 2026-12 的目录里已经没有 Qwen3.6 Plus 和 GLM-5.3 Max）。内置表只在登录前、没有目录可读时用。
 - magpie 默认只显示你勾选的模型；其余模型在 `magpie models` 里会列在 “not exposed (not picked)” 下，用 `magpie provider models lingee +<model>` 加上，或在 magpie 应用里勾选。
-- 推理档位（low / high / max 等）是从灵基模型元数据来的真实 `reasoning_effort` 档位，会原样发到上游。实测同一道中等难度题（12 个约数的最小整数），low → max 的 reasoning tokens：
+- 实测同一道中等难度题（12 个约数的最小整数），low → max 的 reasoning tokens：
   - DeepSeek V4.1 Flash：318 → 900（max 用满输出预算）
   - GLM-5.3 High：125 → 898
+  - GLM-5.4（租户键）：2 → 94
   - Kimi K3：443 → 797
 
-  说明档位有效，但简单问题上 low/high 可能差别很小，`max` 更容易把输出预算全花在思考上（max_tokens 小时可能只返回思考、正文为空）。灵基客户端本身没有这个选择器，它按模型/会话用默认档位（例如 DeepSeek low、GLM/Kimi high）；插件把同一组档位暴露给 magpie，可以自行选择。
+  说明档位有效，但简单问题上 low/high 可能差别很小，`max` 更容易把输出预算全花在思考上（max_tokens 小时可能只返回思考、正文为空）。灵基桌面端「开发」页的模型选择器里有同样的「思考强度」和「上下文窗口」选择器（档位条目除外）；插件把同一组档位暴露给 magpie，可以自行选择。
 - 如果套餐新增模型，插件会在模型目录变化后反映出来；也可以更新 `FALLBACK` 表里的内置元数据。
 
 ## 它是怎么工作的
@@ -160,7 +174,7 @@ magpie codex lingee/kimi-k3
 - 需要能访问 `https://app.lingee.com`；测试环境可用 `LINGEE_CLOUD_BASE=https://test.lingee.com`，模型目录环境用 `LINGEE_ENV=production` 覆盖。
 - 多租户账号用账号密码/验证码方式登录时要填租户代码；留空时使用默认租户。
 - **金蝶云授权登录不能中途选租户**：多个租户且灵基没有给出默认租户时会被拒绝。灵基客户端的做法是弹出选租户页面，选中的租户会存成默认（`/oauth2/login` 带 `setDefaultTenant: true`），下次自动选中。以后有需要，可以加一个「金蝶云授权登录（指定租户）」方式，在打开浏览器之前问租户代码；`oauthLogin` 已经留了 `setDefaultTenant` 参数。
-- 模型列表是 12 个客户端可见模型；套餐变化后由租户目录实时决定。
+- 模型列表是租户目录里客户端「开发」页选择器的条目，登录后实时读取；客户端上下架模型后跟着变。目录不带每 token 价格，新模型在 magpie 里显示价格为 0。
 - 灵基客户端没有“思考强度”选择器，插件是把模型元数据里的档位变成 magpie 的推理档位；档位对上游有效，但 low/high 在简单问题上差别可能很小。
 
 ## 安全

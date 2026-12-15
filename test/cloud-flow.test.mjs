@@ -14,6 +14,7 @@ const catalogRow = (modelId, lingeeModelId, extra = {}) => ({
   lingeeModelId,
   domain: lingeeModelId.split("/")[1],
   subDomain: lingeeModelId.split("/")[3],
+  scene: lingeeModelId.split("/")[4],
   modelLevel: lingeeModelId.split("/")[2],
   enabled: true,
   modelType: "LLM",
@@ -178,14 +179,12 @@ test("provider.models reads the tenant catalog and maps the turn keys", async ()
   const hooks = await LingeeAuthPlugin({ client: {} })
   seen.length = 0
   const models = await hooks.provider.models({ models: {} }, { auth })
-  expect(Object.keys(models)).toEqual(["deepseek-v4.1-flash", "glm-5.3-high"])
-  expect(models["deepseek-v4.1-flash"].api.id).toBe(
-    "lg:production/work_manage/fast/default/lg_harness_turn",
-  )
-  expect(models["deepseek-v4.1-flash"].rate).toBe(0.3)
+  expect(Object.keys(models)).toEqual(["fast", "glm-5.3-high"])
+  expect(models["fast"].api.id).toBe("lg:production/work_manage/fast/default/lg_harness_turn")
+  expect(models["fast"].rate).toBe(0.3)
   const req = seen[0]
   expect(req.path).toBe("/maas/proxy/v1/lingee/model-config")
-  expect(req.search).toBe("?env=production")
+  expect(req.search).toBe("?env=production&tenantId=ten-1")
   expect(req.headers.authorization).toBe("Bearer tenant-token")
   expect(req.headers["x-lingee-token"]).toBe("kwork-token")
 })
