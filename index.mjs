@@ -63,6 +63,7 @@ const FALLBACK = [
   { id: "qwen3.6-plus-prd", level: "Qwen3.6-Plus", name: "Qwen3.6 Plus", ctx: 1000000, out: 65536, image: true, cost: [0.5, 3, 0.05] },
   { id: "qwen3.8-flash-prd", level: "Qwen3.8-Flash", name: "Qwen3.8 Flash", ctx: 1000000, out: 131072, image: true, cost: [0.11875, 0.40073, 0.01187] },
   { id: "qwen3.8-max-prd", level: "Qwen3.8-Max", name: "Qwen3.8 Max", ctx: 1000000, out: 131072, image: true, cost: [1.77744, 5.33231, 0.22218] },
+  { id: "qwen4-max-prd", level: "Qwen4-Max", name: "Qwen4 Max", ctx: 1000000, out: 131072, image: true, verifiedImage: true },
   { id: "step-5-preview-prd", level: "Step-5-Preview", name: "Step-5 Preview", ctx: 1000000, out: 65536, in: 1000000, image: true, cost: [0.959, 2.741, 0.048] },
   { id: "tencent-hy4-prd", level: "Hy4", name: "Tencent Hunyuan 4", ctx: 1000000, out: 64000, image: true, cost: [0.834, 2.501, 0.042] },
 ]
@@ -191,15 +192,16 @@ function catalogFromCloud(json, { tenantId = "" } = {}) {
     let name = e.name
     for (let n = 2; names.has(name); n++) name = `${e.name} ${n}`
     names.add(name)
+    const image = e.image || (!e.hasCapability && f?.verifiedImage === true)
     const raw = {
       id: e.turnId,
       api: { id: e.turnId },
       capabilities: {
         temperature: true,
         reasoning: e.reasoning,
-        attachment: e.image,
+        attachment: image,
         toolcall: true,
-        input: { text: true, image: e.image, video: e.video },
+        input: { text: true, image, video: e.video },
         output: { text: true },
       },
       limit: {
@@ -208,7 +210,7 @@ function catalogFromCloud(json, { tenantId = "" } = {}) {
         output: e.output ?? f?.out ?? 32768,
         input: f?.in,
       },
-      cost: f ? { input: f.cost[0], output: f.cost[1], cache: { read: f.cost[2], write: 0 } } : undefined,
+      cost: f?.cost ? { input: f.cost[0], output: f.cost[1], cache: { read: f.cost[2], write: 0 } } : undefined,
       status: "active",
     }
     const hit = runtimeModel(raw, key, maasBase(), name)

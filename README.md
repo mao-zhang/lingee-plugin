@@ -57,7 +57,7 @@ magpie models | grep lingee
 `magpie quota` 会显示：
 
 - `订阅积分`：已用 / 总额（`work/user/points` 的 `usedPoints` / `totalPoints`）
-- `共享积分`：共享池的已用 / 总额（`sharedUsed` / `sharedQuota`，不参与路由判断）
+- `共享积分`：共享池的已用 / 总额（`sharedUsed` / `sharedQuota`；平时标为 `aside` 不参与路由判断，当个人订阅积分用满且共享池仍有余额、云端未标记 `depleted` 时，自动切为主可用窗口，订阅积分改标 `aside` 保留 100% 展示）
 - 过期时间（`expireDate`）
 
 额度在 magpie 的供应商账号卡片、`magpie quota` 和网关 `GET /v1/magpie/quotas` 中都能看到。
@@ -96,7 +96,7 @@ magpie codex lingee/kimi-k3
 | GLM-5.3 | `glm-5.3-high` | `build/GLM-5.3/default/default/kwork` | 1.2 | 1M | 131k | low / high / max |
 | GLM-5.3-Flash | `glm-5.3-flash` | `build/GLM-5.3-Flash/default/default/kwork` | 0.2 | 1M | 32k | low / high / max |
 | GLM-5.2 | `glm-5.2-max` | `work_manage/GLM-5.2/default/lg_harness_turn` | 1.2 | 1M | 131k | high / max |
-| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 32k | low / high / xhigh |
+| Qwen4-Max | `qwen4-max` | `work/Qwen4-Max/default/lg_harness_turn` | 1.4 | 1M | 131k | low / high / xhigh |
 | Qwen3.8-Max | `qwen3.8-max` | `work_manage/Qwen3.8-Max/default/lg_harness_turn` | 1.6 | 1M | 131k | low / medium / xhigh |
 | Qwen3.8-Flash | `qwen3.8-flash` | `work_manage/Qwen3.8-Flash/default/lg_harness_turn` | 0.1 | 1M | 131k | low / medium / xhigh |
 | Kimi-K3.1-Pro | `kimi-k3.1-pro` | `work/Kimi-K3.1-Pro/default/lg_harness_turn` | 3.4 | 1M | 131k | low / medium / high / max |
@@ -110,7 +110,7 @@ magpie codex lingee/kimi-k3
 - **快速 / 深度 / 专家** 是客户端里的档位，不是某个模型：它们的键在目录里是几个模型共用的，插件每个档位只留一条。客户端不给档位提供「思考强度」，插件也不提供。
 - **能力键**：优先用目录里该模型同一档位的 `work_manage/…/lg_harness_turn`，没有就依次取 `work`、`task`、`work_daily_office`、`manage_ling` 的对话键，再没有就用选择器那一行自己的键（租户自己的模型和深度、专家档位属于这一种，桌面端发的也是这个键）。这些键都用真实账号发过一次对话确认可用。
 - **上下文**按客户端的规则算：固定四档 200K / 400K / 600K / 1M，按该行 `capability.limit.context` 截断（没写就按 1M），magpie 里填用户能选到的最大值；客户端自己默认选 200K，magpie 没有这个选择器。DeepSeek V4.1 Flash / V4 Pro 实测确认上游接受 1,000,000 输入 token（约 97 万成功；超过 100 万返回 `Range of input length should be [1, 1000000]`）。
-- **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（GLM-5.3-Flash、Qwen4-Max）在这里显示 32k，客户端显示 131k。
+- **输出上限**来自该行的 `capability.limit.output`；没有就取能力键那一行的 `customProperties.max_tokens`，再没有取同档位对话行的 `max_tokens`，最后才用内置表或 32k。客户端自己还有一张内置兜底表（它的 `maas-models.json`），插件没有镜像，所以没有 capability 的行（如 GLM-5.3-Flash）在这里显示 32k，客户端显示 131k；实测验证支持原生识图的 Qwen4-Max 在内置表中补齐了 131k 输出上限和 `image: true` 兜底（仅在云端缺省 `capability` 时生效）。
 - **推理档位**是目录里 `modelLevelProps.reasoningEffortOptions` 的真实 `reasoning_effort`，原样发给上游；档位条目没有。目录没写档位的行按客户端的实际表现给 low / high / max（GLM-5.4 的租户行就是这样）。在 magpie 里选了哪个档位就发哪个；没选时插件只按档位补上能力键那一行的上游默认值，客户端自己默认选的是选择器那一行的 `customProperties.reasoning_effort`。
 - **价格**：目录不带每 token 价格，只有内置表里有的模型会显示价格，新模型在 magpie 里显示为 0；积分按上面的倍率计。
 - 客户端下架的模型会跟着消失（例如 2026-12 的目录里已经没有 Qwen3.6 Plus 和 GLM-5.3 Max）。内置表只在登录前、没有目录可读时用。

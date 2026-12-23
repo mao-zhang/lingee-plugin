@@ -510,6 +510,11 @@ export function pointsUsage(points, auth = {}) {
   const sharedUsed = num(points?.sharedUsed)
   const until = msOf(points?.expireDate)
   const resetsAt = until ? new Date(until).toISOString() : undefined
+  const sharedActive =
+    sharedTotal > 0 &&
+    sharedUsed < sharedTotal &&
+    points?.depleted !== true &&
+    (total <= 0 || used >= total)
   const windows = []
   if (total > 0) {
     windows.push({
@@ -517,6 +522,7 @@ export function pointsUsage(points, auth = {}) {
       amount: used,
       limit: total,
       unit: "积分",
+      ...(sharedActive ? { aside: true } : {}),
       ...(resetsAt ? { resetsAt } : {}),
     })
   }
@@ -526,7 +532,7 @@ export function pointsUsage(points, auth = {}) {
       amount: sharedUsed,
       limit: sharedTotal,
       unit: "积分",
-      aside: true,
+      ...(sharedActive ? {} : { aside: true }),
       ...(resetsAt ? { resetsAt } : {}),
     })
   }
@@ -798,6 +804,7 @@ function entryOf(row, usable) {
     efforts,
     effortDefault: effortDefaultOf(row, efforts),
     image: input.includes("image") || cap?.attachment === true,
+    hasCapability: cap !== null,
     video: input.includes("video"),
     reasoning: cap?.reasoning !== false,
   }
@@ -850,6 +857,7 @@ const TUNING = {
   "GLM-5.4": { effort: "high", toolStream: true },
   "Kimi-K3": { effort: "high", toolStream: true },
   "Kimi-K3.1-Pro": { effort: "high", toolStream: true },
+  "MiniMax-M4": { effort: "medium" },
   "Qwen3.6-Plus": { thinking: true, effort: "medium" },
   "Qwen3.8-Flash": { thinking: false, toolStream: true },
   "Qwen3.8-Max": { effort: "medium", toolStream: true },

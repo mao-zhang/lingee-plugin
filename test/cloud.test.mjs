@@ -82,6 +82,39 @@ test("pointsUsage reports a shape it cannot show instead of a zero window", () =
   expect(typeof usage.error).toBe("string")
 })
 
+test("pointsUsage promotes shared quota when personal subscription points are exhausted", () => {
+  const active = pointsUsage({
+    totalPoints: 1000,
+    usedPoints: 1000,
+    sharedQuota: 5000,
+    sharedUsed: 120,
+    depleted: false,
+  })
+  expect(active.windows[0]).toMatchObject({ name: "订阅积分", amount: 1000, limit: 1000, aside: true })
+  expect(active.windows[1]).toMatchObject({ name: "共享积分", amount: 120, limit: 5000 })
+  expect(active.windows[1].aside).toBeUndefined()
+
+  const depleted = pointsUsage({
+    totalPoints: 1000,
+    usedPoints: 1000,
+    sharedQuota: 5000,
+    sharedUsed: 120,
+    depleted: true,
+  })
+  expect(depleted.windows[0].aside).toBeUndefined()
+  expect(depleted.windows[1].aside).toBe(true)
+
+  const bothFull = pointsUsage({
+    totalPoints: 1000,
+    usedPoints: 1000,
+    sharedQuota: 5000,
+    sharedUsed: 5000,
+    depleted: false,
+  })
+  expect(bothFull.windows[0].aside).toBeUndefined()
+  expect(bothFull.windows[1].aside).toBe(true)
+})
+
 // One row of the tenant catalog, as the server sends it: the key's parts
 // are environment / domain / level / sub-domain / scene.
 const catalogRow = (modelId, lingeeModelId, extra = {}) => {
@@ -440,6 +473,9 @@ test("catalogFromCloud builds the picker's entries with what the client offers e
   expect(flash.cost.input).toBe(0.29754)
 
   expect(Object.keys(live["qwen4-max"].variants)).toEqual(["low", "high", "xhigh"])
+  expect(live["qwen4-max"].capabilities.input.image).toBe(true)
+  expect(live["qwen4-max"].capabilities.attachment).toBe(true)
+  expect(live["qwen4-max"].limit.output).toBe(131072)
 })
 
 test("catalogFromCloud names an entry by its level", () => {
@@ -504,6 +540,16 @@ test("tuneChatBody adds the parameters Lingee's client uses for a turn", () => {
     ),
   )
   expect(qwen.enable_thinking).toBe(false)
+
+  const minimax = JSON.parse(
+    tuneChatBody(
+      JSON.stringify({
+        model: "lg:production/work/MiniMax-M4/default/lg_harness_turn",
+        messages: [],
+      }),
+    ),
+  )
+  expect(minimax.reasoning_effort).toBe("medium")
 
   const plain = JSON.stringify({ model: "deepseek-v4.1-flash-prd", messages: [] })
   expect(tuneChatBody(plain)).toBe(plain)
